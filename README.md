@@ -16,13 +16,13 @@ The real DOOM engine running inside a single Excel workbook. Every cell is a pix
 
 | | Excel for Mac 16.x, Apple Silicon | Excel for Windows, 64-bit |
 |---|---|---|
-| Engine self-check (82 frames) | Passed for the first public version; not rerun since | Passes |
+| Engine self-check (82 frames) | Passes (rerun on Excel 16.115) | Passes |
 | Frame rate, standing still / moving | About 35 / 10–12 fps | About 45 / 10 fps |
 | Sound effects | No | Yes, one at a time |
 | Mouse look | Yes | Off by default, untested |
 | Tested | By its author, for the first public version | One machine, with the automated checks below |
 
-Everything added after the first public version (the title-screen start, cheat keys, the Cheat Sheet and Checklist tabs) is written for both platforms and passes the build's check for each, but **has only been run on Windows**. See [docs/WINDOWS.md](docs/WINDOWS.md).
+Everything added after the first public version (the title-screen start, cheat keys, the Cheat Sheet and Checklist tabs) is written for both platforms and passes the build's check for each, but **has only been played on Windows**. The start dialog and the rules for leaving a game (below) are the other way round: tested on Mac, **not yet run on Windows**. See [docs/WINDOWS.md](docs/WINDOWS.md).
 
 32-bit Excel, Excel Online, Numbers and LibreOffice are not supported.
 
@@ -34,8 +34,16 @@ This is an experiment, not a product. No music. No saving. It starts directly on
 2. Allow macros.
    - **Mac:** choose *Enable Macros* when Excel asks.
    - **Windows:** Office blocks macros in downloaded files. Close the file, right-click it, choose *Properties*, tick *Unblock*, then open it and choose *Enable Content*.
-3. The workbook opens on the title screen. Click it. (Or run the macro `PlayDoom`.)
+3. The workbook opens on the title screen. Click it. (Or run the macro `PlayDoom`.) A dialog says what is about to happen; **OK** starts the game, **Cancel** leaves everything as it was.
 4. Press **Q** to quit back to Excel. Click anywhere on the picture to play again.
+
+A game only runs in its own window, in front. While it runs:
+
+- Switching to another Excel window or tab is undone once, and the status bar says how to get out.
+- Switching again within five seconds ends the game. So does opening another workbook, or minimising the window.
+- Closing the window ends the game; close it again to close the workbook. (Excel for Mac appears to ignore the close button while a macro runs: press Q there.)
+
+Whenever a game ends, for any of these reasons, the keyboard and the status bar go back to Excel at once.
 
 | Key | Action |
 |---|---|
@@ -74,6 +82,7 @@ Macros are the whole point here, so it is fair to ask what they touch.
 - They change cell colours on the game sheet, and the zoom and gridline settings of that window.
 - One macro runs when the workbook opens: it fits the title screen to the window and removes the two lines under it that explain how to allow macros.
 - After each game they tick the box on the checklist, write one line about the run next to it, and mark the workbook as saved so that closing it does not ask about the changed colours.
+- While a game is running they switch off Excel's own handling of the game keys (letters, digits, arrows, Space, Enter, Esc, Tab and their Ctrl combinations), put a line in the status bar, and ignore Esc as a way to stop a macro. That applies to all of Excel, which is why a game ends as soon as its window is no longer the one in front: all three are put back before anything else happens.
 - While a game is running they ask the operating system which keys and mouse buttons are down (CoreGraphics on Mac, `GetAsyncKeyState` on Windows), and only while Excel is the front application. Some antivirus tools dislike workbooks that declare those calls.
 - On Windows they play the game's sound effects through the system's own wave player (`PlaySound` in `winmm`), from memory.
 - On Windows they switch off two keyboard shortcuts while a game is running, and put them back when it ends: five taps of Shift (Sticky Keys) and eight seconds on the right Shift (Filter Keys). Shift is the run key, and either shortcut puts a prompt over the game. Nothing is written to your profile, and if you have Sticky Keys or Filter Keys turned on, that one is left alone. If Excel is closed by force in the middle of a game, the shortcuts stay off until you sign out of Windows or turn them back on in Settings › Accessibility › Keyboard.
@@ -145,6 +154,7 @@ It takes the keyboard and mouse for about four minutes, so leave the PC alone wh
 ```
 .venv/bin/python mkdoom.py verify     # build, then the engine self-check inside Excel
 .venv/bin/python playtest.py          # scripted game with injected input
+.venv/bin/python tests/leavetest.py   # leaving a game: window switches, a close, the start dialog
 ```
 
 ## What is where

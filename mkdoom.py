@@ -12,7 +12,7 @@ getforegroundwindow hwnd activecell row column top playing evtcount pointapi get
 x y double iif ev cgeventsourcecounterforeventtype rgb smallscroll len clear visiblerange rows columns count window each in object shapes visible entirerow hidden address mid string entirecolumn windowstate xlnormal xlmaximized skipfills displayformulabar mach_absolute_time queryperformancecounter queryperformancefrequency
 vblf vbcr replace right erase now telepath freefile open output print close environ version operatingsystem int bad nohi cgeventsourcebuttonstate cgeventcreate cgeventgetlocation cfrelease cgwarpmousecursorposition
 cgassociatemouseandmousecursorposition cgmaindisplayid cgdisplaypixelswide cgdisplaypixelshigh usablewidth usableheight width height displayheadings left msgbox longptr type hi lo byref
-playsoundmem playsoundstop xlsheetvisible activate textframe characters text saved chrw asc hex'''.split())
+playsoundmem playsoundstop xlsheetvisible activate textframe characters text saved chrw asc hex activesheet activeworkbook vbcrlf vblf vbok vbokcancel workbooks windowstate count close name caption activewindow parent'''.split())
 
 SHEET_CODE = '''Private Sub Worksheet_BeforeDoubleClick(ByVal Target As Range, Cancel As Boolean)
     If Playing Then
@@ -59,6 +59,9 @@ def platform_source(src, mac):
 
 BOOK_CODE = '''Private Sub Workbook_Open()
     Splash
+End Sub
+Private Sub Workbook_BeforeClose(Cancel As Boolean)
+    If GameClosing() Then Cancel = True
 End Sub
 '''
 

@@ -152,6 +152,39 @@ Keys the host handles itself rather than passing to the engine: V (sound), 8, 9 
 
 `win\clicktest.ps1` opens the workbook, clicks the splash with a real mouse click, fires, quits, presses arrow keys over the picture, clicks the picture to play again, starts a third game from the checklist's box and reads the checklist row back.
 
+## Leaving the game (written on the Mac; not yet run on Windows)
+
+A player on Windows ended up in their own workbook with the game still running behind it: "DOOM 2 fps" in the status bar of their file, and the game keys dead in all of Excel, because `Application.OnKey`, the status bar and `EnableCancelKey` belong to the whole application. Closing windows did not stop it. On the Mac the same thing was reproduced by switching to a second workbook during a game.
+
+The loop had no idea whether its window was still the one in front. Now it does (`hostvba.py`, "one window, and only while in it"):
+
+- `KeepFront` runs once a frame. If the active workbook or sheet is no longer the game's, or its window is minimised, it activates the game's sheet again, once, and says so in the status bar. A second switch within `HOLDSECS` (5 s), another workbook having been opened, or the window not coming back within a second ends the game.
+- `Leave` gives everything back (`ReleaseAll`: key hooks, Sticky Keys shortcuts, status bar, cancel key, sound) at that moment, not when the loop next comes round.
+- `Workbook_BeforeClose` calls `GameClosing`: during a game the close is refused once and the game stops; the next close goes through. Closing the workbook from inside the stopping game was tried first and crashed Excel for Mac.
+- A click on the picture now shows a dialog first (`StartAsked`); the test macros (`Host.Play` and friends) skip it.
+
+The result string has two new fields: `holds=` (switches undone) and `left=` (why the game ended, empty for Q).
+
+What to run here, in this order. The first needs nothing new:
+
+```
+powershell -ExecutionPolicy Bypass -File win\verify.ps1 -Macro Host.PlayClose -Out out\close_result.txt
+```
+
+`Host.PlayClose` asks for the workbook to be closed 120 frames into a game. Expected: the file contains `left=window closed`, and the script's own `Close` afterwards works.
+
+Then, with a person or with `win\playtest.py`'s input injection (`Host.PlayKeys` is a game with the mouse left alone):
+
+1. During a game, click another workbook's window. Expected: the game's window comes back, the status bar says "DOOM is still running in this window". Click the other window twice within five seconds: the game ends (`left=switched to another window`), the other workbook stays in front, its status bar is Excel's own and typing letters into a cell works.
+2. During a game, double-click a second .xlsx in Explorer. Expected: `left=another workbook was opened`, and the file is in front and usable.
+3. During a game, minimise the window. Expected: `left=window not in front` within about a second.
+4. During a game, click the window's X. Expected: the game ends and the workbook stays; X again closes it. Then quit Excel and check Task Manager: no `EXCEL.EXE` left behind.
+5. Click the picture: the start dialog. Cancel starts nothing; OK starts a game.
+
+`win\clicktest.ps1` was changed to press Enter on that dialog after each click (`Accept-Start`). That change has not been run.
+
+On Excel for Mac a window raised from outside Excel changes `Application.Windows(1)` but not `ActiveWorkbook`; a real switch changes both. Only `ActiveWorkbook`, `ActiveSheet` and the window state are used.
+
 ## Sticky Keys
 
 Shift is the run key, and Windows listens to it: five quick taps offer Sticky Keys, and eight seconds on the right-hand Shift offer Filter Keys. Either puts a prompt over the game and takes the keyboard.

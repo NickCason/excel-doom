@@ -55,6 +55,8 @@ Private Const BANY As Long = @@BANY@@
 Private Const BANW As Long = @@BANW@@
 Private Const BANH As Long = @@BANH@@
 Private Const MSENS As Double = 6#
+Private Const HOLDSECS As Double = 5#
+Private Const HOLDTEXT As String = "DOOM is still running in this window.    Q: quit    Switch again to leave the game."
 
 Private Const BUILD_ID As String = "@@BUILD@@"
 Private HiOK As Long, HiScale As Double, HiBase As LongLong, THiStart As Double
@@ -102,6 +104,8 @@ Private LastBuf As Long, LastPal As Long, SelR As Long, SelC As Long
 Private TolLo As Long, TolHi As Long, TolSettle As Long
 Private ViewA As Long, ViewX As Long, ViewY As Long, ViewStill As Long, PalSeen As Long
 Private AccOff As Boolean, AccSticky As Long, AccFilter As Long
+Private HoldT As Double, Holds As Long, BooksAtStart As Long, StopWhy As String
+Private WatchLog As String, WatchLast As String, Returning As Boolean
 
 ' ---------------------------------------------------------------- telemetry clock
 ' Timer only ticks 64 times a second on Mac; this counts in nanoseconds. Used for measurement only.
@@ -527,7 +531,8 @@ Private Sub HookKeys(ByVal hook As Boolean)
 #End If
     ks = Array("{UP}", "{DOWN}", "{LEFT}", "{RIGHT}", "+{UP}", "+{DOWN}", "+{LEFT}", "+{RIGHT}", " ", "~", "{ESC}", "{TAB}", _
                "w", "a", "s", "d", "e", "f", "y", "n", "q", "m", "+w", "+a", "+s", "+d", "+e", "+f", "1", "2", "3", "4", "5", "6", "7", _
-               "v", "p", "8", "9", "0", "+v", "+p")
+               "v", "p", "8", "9", "0", "+v", "+p", _
+               "^{TAB}", "^+{TAB}", "^{F6}", "^+{F6}", "^{PGUP}", "^{PGDN}")
     On Error Resume Next
     For i = LBound(ks) To UBound(ks)
         If hook Then
@@ -607,6 +612,122 @@ Private Sub AccessKeys(ByVal off As Boolean)
     On Error GoTo 0
 #End If
 End Sub
+
+' --------------------------------------------------------- one window, and only while in it
+' The game takes things that belong to all of Excel: keys (HookKeys), the status bar, the cancel
+' key, on Windows the sound device and two keyboard shortcuts. So it may only run while its own
+' sheet is the one in front in Excel, and it gives everything back the moment that stops being
+' true, not when the loop next comes round. Otherwise the game carries on behind somebody's
+' real work with their keys dead and "DOOM" in their status bar.
+
+' Everything taken for the game, given back. Safe to call twice.
+Private Sub ReleaseAll()
+    On Error Resume Next
+    SoundOff
+    MouseOn = False
+    Application.ScreenUpdating = True
+    HookKeys False
+    AccessKeys False
+    Application.StatusBar = False
+    Application.EnableCancelKey = xlInterrupt
+    On Error GoTo 0
+End Sub
+
+Private Sub Leave(ByVal why As String)
+    If StopWhy = "" Then StopWhy = why
+    Running = False
+    ReleaseAll
+End Sub
+
+' Is the game's sheet the one in front in Excel? Anything unexpected (its workbook gone) is a no.
+Private Function GameInFront() As Boolean
+    On Error GoTo No
+    If ActiveWorkbook Is Nothing Then Exit Function
+    If Not (ActiveWorkbook Is ThisWorkbook) Then Exit Function
+    If Not (ActiveSheet Is WS) Then Exit Function
+    If ThisWorkbook.Windows(1).WindowState = -4140 Then Exit Function        ' xlMinimized
+    GameInFront = True
+    Exit Function
+No:
+    GameInFront = False
+End Function
+
+' Test: what Excel says is in front, logged whenever it changes, for 30 seconds; nothing is done about it.
+Private Sub Watch()
+    Dim a As String, t As Double
+    On Error Resume Next
+    a = "?": a = ActiveWorkbook.Name
+    a = a & "/": a = a & ActiveSheet.Name
+    a = a & "/w1=": a = a & Application.Windows(1).Caption
+    a = a & "/aw=": a = a & ActiveWindow.Caption
+    a = a & "/st=": a = a & ThisWorkbook.Windows(1).WindowState
+    a = a & "/front=" & ExcelIsFront()
+    On Error GoTo 0
+    t = Hi() - THiStart
+    If a <> WatchLast Then WatchLog = WatchLog & Format(t, "0.0") & " " & a & ";  ": WatchLast = a
+    If t > 30 Then Running = False
+End Sub
+
+Private Function BookCount() As Long
+    On Error Resume Next
+    BookCount = Application.Workbooks.Count
+    On Error GoTo 0
+End Function
+
+' Once a frame. A switch to another Excel window or sheet is undone once, with a line in the
+' status bar saying how to get out. The game ends instead, and lets go, when:
+'  - another workbook has been opened (somebody double-clicked a file: they want that file);
+'  - the switch is made again within HOLDSECS of the last one (they mean it);
+'  - its window has not come back a second after being asked for (minimised, or gone).
+Private Sub KeepFront()
+    Dim t As Double
+    If GameInFront() Then
+        Returning = False
+        Exit Sub
+    End If
+    t = Hi()
+    If Returning Then
+        If t - HoldT > 1# Then Leave "window not in front"
+    ElseIf BookCount() > BooksAtStart Then
+        Leave "another workbook was opened"
+    ElseIf Holds > 0 And t - HoldT < HOLDSECS Then
+        Leave "switched to another window"
+    Else
+        Holds = Holds + 1: HoldT = t: Returning = True
+        On Error Resume Next
+        ThisWorkbook.Activate
+        WS.Activate
+        Application.StatusBar = HOLDTEXT
+        On Error GoTo 0
+    End If
+End Sub
+
+' The window's close button, or quitting Excel, during a game (ThisWorkbook, Workbook_BeforeClose).
+' True means: not this time. The game stops and lets go of Excel at once, and the next close
+' closes the workbook like any other. A workbook closed under a running game would leave the
+' loop going with no window to stop it from; closing it from inside the stopping game instead
+' brought Excel for Mac down.
+Public Function GameClosing() As Boolean
+    If Not Playing Then Exit Function
+    Leave "window closed"
+    GameClosing = True
+End Function
+
+' What a click on the picture shows before anything is taken over. False: do not start.
+Private Function StartAsked() As Boolean
+    Dim m As String, nl As String
+    nl = vbLf & vbLf
+    m = "Play DOOM in this spreadsheet?" & nl
+    m = m & "Move with W A S D or the arrow keys. Ctrl fires, Space opens doors, Shift runs, Esc is the menu." & nl
+    m = m & "While the game runs it keeps this window in front, and the keyboard goes to the game instead of to Excel."
+#If Mac Then
+    m = m & " The mouse turns you; M gives it back."
+#Else
+    m = m & " It plays sound; V switches that off."
+#End If
+    m = m & nl & "To stop, press Q. Nothing is saved, and no other workbook is touched."
+    StartAsked = (MsgBox(m, vbOKCancel, "DOOM") = vbOK)
+End Function
 
 ' ------------------------------------------------------------------ display
 Private Sub FrameSum(ByVal buf As Long, ByVal pal As Long)
@@ -1063,6 +1184,7 @@ Private Function RunDoom(ByVal virtMode As Boolean, ByVal nticks As Long) As Str
     DbgPolls = 0: DbgNotFront = 0: DbgDowns = 0: DbgUps = 0: DbgPops = 0: DbgClk = 0: DbgBtn = 0
     SndAsked = 0: SndPlayed = 0: SndFailed = 0: SndSamples = 0: TSnd = 0: SndVolNow = -1
     Cheats = 0: LastBuf = 0
+    StopWhy = "": Holds = 0: HoldT = 0: Returning = False: BooksAtStart = BookCount(): WatchLog = "": WatchLast = ""
     If (PresentMode And 32) = 0 Then Application.EnableCancelKey = xlDisabled
     If Not Virt Then
         GameOn
@@ -1103,6 +1225,9 @@ Private Function RunDoom(ByVal virtMode As Boolean, ByVal nticks As Long) As Str
             If n >= nticks Then Exit Do
             VClock = VClock + 29
         Else
+            If (PresentMode And 512) <> 0 And n = 120 Then ThisWorkbook.Close False      ' test: a close during a game
+            If (PresentMode And 1024) <> 0 Then Watch Else KeepFront
+            If Not Running Then Exit Do
             PollKeys
             MouseSample
         End If
@@ -1126,7 +1251,11 @@ Private Function RunDoom(ByVal virtMode As Boolean, ByVal nticks As Long) As Str
             If MouseOn And (PresentMode And 16) = 0 Then
                 If ActiveCell.Row <> 1 Then WS.Cells(1, 1).Select
             End If
-            If (n And 15) = 0 And (PresentMode And 8) = 0 Then
+            If Not Running Then
+                ' leaving: the status bar has been given back
+            ElseIf Holds > 0 And tB - HoldT < HOLDSECS Then
+                ' the line about how to leave stays up
+            ElseIf (n And 15) = 0 And (PresentMode And 8) = 0 Then
                 sbx = ""
 #If Mac Then
 #Else
@@ -1147,11 +1276,7 @@ Cleanup:
     ' still "playing" while the sign is painted, so a stray click cannot start a second game inside this one
     If Not Virt And (PresentMode And 256) = 0 Then GameOff
     Playing = False
-    Application.ScreenUpdating = True
-    HookKeys False
-    AccessKeys False
-    Application.StatusBar = False
-    Application.EnableCancelKey = xlInterrupt
+    ReleaseAll
     If Not Virt And TeleToFile Then telefile = TeleSave(TeleText(HostTele() & "exit=" & msg & vbLf))
     If Not Virt Then LogRun
     LastEndT = Timer
@@ -1167,6 +1292,8 @@ Cleanup:
     s = s & "|batched=" & Batched & "|tolsum=" & TolSum & "|evt=" & EvtCount & "|front=" & FrontOK & "|warp=" & Format(WarpX, "0") & "," & Format(WarpY, "0")
     s = s & "|sndasked=" & SndAsked & "|sndplayed=" & SndPlayed & "|sndfailed=" & SndFailed & "|sndsamples=" & SndSamples & "|tsnd=" & Format(TSnd, "0.000")
     s = s & "|accsticky=" & AccSticky & "|accfilter=" & AccFilter
+    s = s & "|holds=" & Holds & "|left=" & StopWhy
+    If (PresentMode And 1024) <> 0 Then s = s & "|watch=" & WatchLog
     If Not Virt Then
         s = s & "|log="
         i = LogN - 400
@@ -1392,6 +1519,7 @@ Public Sub PlayDoom()
     Dim s As String
     If Playing Then Exit Sub
     If Abs(Timer - LastEndT) < 1.5 And LastEndT <> 0 Then Exit Sub
+    If Not StartAsked() Then Exit Sub
     PresentMode = 0
     TeleToFile = False
     s = RunDoom(False, 0)
@@ -1402,11 +1530,29 @@ End Sub
 Public Sub PlayDoomWithStats()
     Dim s As String
     If Playing Then Exit Sub
+    If Not StartAsked() Then Exit Sub
     PresentMode = 0
     TeleToFile = True
     s = RunDoom(False, 0)
-    MsgBox "Stats saved to " & TelePath()
+    If StopWhy = "" Then MsgBox "Stats saved to " & TelePath()
 End Sub
+' Tests: keyboard only (no mouse capture), with the leave rules on; and only watching what is in front.
+Public Function PlayKeys() As String
+    PresentMode = 64
+    TeleToFile = False
+    PlayKeys = RunDoom(False, 0)
+End Function
+Public Function PlayWatch() As String
+    PresentMode = 64 + 1024
+    TeleToFile = False
+    PlayWatch = RunDoom(False, 0)
+End Function
+' Test: a game whose workbook is asked to close a few seconds in.
+Public Function PlayClose() As String
+    PresentMode = 512
+    TeleToFile = False
+    PlayClose = RunDoom(False, 0)
+End Function
 
 Public Function Verify() As String
     Verify = RunDoom(True, 40)
