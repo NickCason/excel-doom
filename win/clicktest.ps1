@@ -14,6 +14,7 @@ Add-Type -Namespace W -Name I -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
 [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
 '@
 [void][W.I]::SetProcessDPIAware()
 $script:hwnd = [IntPtr]::Zero
@@ -30,6 +31,15 @@ function Send-Click([int]$x, [int]$y) {
     [void][W.I]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 200
     [W.I]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60
     [W.I]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+}
+# A click that starts a game first shows the start dialog; OK is its default button. Enter is only
+# sent while the window in front belongs to this Excel. (Added on the Mac: not yet run.)
+function Accept-Start {
+    Start-Sleep -Milliseconds 1500
+    $p = [uint32]0; [void][W.I]::GetWindowThreadProcessId([W.I]::GetForegroundWindow(), [ref]$p)
+    if ($p -ne $script:xlpid) { "  start dialog is not in front: Enter not sent"; return }
+    [W.I]::keybd_event(0x0D, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80
+    [W.I]::keybd_event(0x0D, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 300
 }
 function Save-Shot($name) {
     $r = New-Object W.I+RECT; [void][W.I]::GetWindowRect($script:hwnd, [ref]$r)
@@ -55,6 +65,7 @@ try {
     $xl.WindowState = -4137
     $wb = $xl.Workbooks.Open($path)
     $script:hwnd = [IntPtr]$xl.Hwnd
+    $script:xlpid = [uint32]0; [void][W.I]::GetWindowThreadProcessId($script:hwnd, [ref]$script:xlpid)
     $ws = $wb.Worksheets.Item(1); $tick = $wb.Worksheets.Item("Checklist").Shapes.Item("Tick")
     "opened on tab '$($wb.ActiveSheet.Name)'; tabs: $(($wb.Worksheets | ForEach-Object { $_.Name }) -join ', ')"
     "   zoom fitted by Workbook_Open: $($xl.ActiveWindow.Zoom) % | macro hint still under the frame: $([bool]$ws.Cells.Item(203, 2).Text)"
@@ -64,7 +75,7 @@ try {
 
     "1. click the splash"
     $p = Get-PictureCentre $xl $wb
-    Send-Click $p[0] $p[1]
+    Send-Click $p[0] $p[1]; Accept-Start
     Start-Sleep -Seconds 8
     Save-Shot "click_1_game"
     Send-Key 0x11 80; Start-Sleep -Milliseconds 700; Send-Key 0x11 80; Start-Sleep -Milliseconds 700      # fire twice
@@ -82,7 +93,7 @@ try {
 
     "3. click the picture to play again"
     $p = Get-PictureCentre $xl $wb
-    Send-Click $p[0] $p[1]
+    Send-Click $p[0] $p[1]; Accept-Start
     Start-Sleep -Seconds 7
     Save-Shot "click_3_second_game"
     $running = -not (Get-Idle $xl)
@@ -94,7 +105,7 @@ try {
     $wb.Worksheets.Item("Checklist").Activate(); Start-Sleep -Milliseconds 800
     Save-Shot "click_4_checklist"
     $p = Get-Screen $xl.ActiveWindow ($tick.Left + $tick.Width / 2) ($tick.Top + $tick.Height / 2)
-    Send-Click $p[0] $p[1]
+    Send-Click $p[0] $p[1]; Accept-Start
     Start-Sleep -Seconds 7
     $running = -not (Get-Idle $xl)
     Send-Key 0x51 120; Start-Sleep -Seconds 3

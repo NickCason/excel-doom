@@ -39,7 +39,9 @@ def dialog(dismiss=False):
     if not p:
         return ''
     try:
-        return osa(DIALOG % (p, 'true' if dismiss else 'false'), timeout=20).replace('\n', ' ')
+        r = osa(DIALOG % (p, 'true' if dismiss else 'false'), timeout=20).replace('\n', ' ')
+        # a failed check (window list changing under it) is not a dialog
+        return '' if '!ERR' in r else r
     except subprocess.TimeoutExpired:
         return ''
 
@@ -51,6 +53,10 @@ def restart():
             if not pid():
                 break
             time.sleep(0.5)
+        if pid():       # a macro that will not stop does not let Excel quit
+            subprocess.run(['kill', '-9', str(pid())]); time.sleep(1)
+    # killing Excel under a running macro brings up the crash reporter, in front of everything
+    subprocess.run(['pkill', '-f', 'Microsoft Error Reporting'])
     subprocess.run(['open', '-g', '-a', APP])
     for _ in range(60):
         time.sleep(1)
